@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Nova</string>
+    <string name="a11y_desc">Lets Nova read the screen and tap, swipe and type when you ask it to.</string>
+</resources>
