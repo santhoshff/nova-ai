@@ -90,12 +90,13 @@ class OverlayService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (intent?.action) {
+        val intent = intent ?: return START_STICKY
+        when (intent.action) {
             ACTION_STOP -> stopSelf()
             ACTION_PROJECTION -> {
                 val code = intent.getIntExtra(EXTRA_CODE, 0)
-                val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
-                else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DATA)
+                val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(EXTRA_DATA)
                 if (data != null) startProjection(code, data)
             }
         }
