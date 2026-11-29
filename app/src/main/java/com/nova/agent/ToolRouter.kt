@@ -157,9 +157,10 @@ object ToolRouter {
     private fun resolveNumber(ctx: Context, who: String): String? {
         if (who.count { it.isDigit() } >= 5) return who
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return null
-        val P = ContactsContract.CommonDataKinds.Phone
         ctx.contentResolver.query(
-            P.CONTENT_URI, arrayOf(P.NUMBER), "${P.DISPLAY_NAME} LIKE ?", arrayOf("%$who%"), null
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$who%"), null
         )?.use { if (it.moveToFirst()) return it.getString(0) }
         return null
     }
