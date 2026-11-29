@@ -7,8 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: unzip -q Nova-Android.zip
+      - uses: action
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
