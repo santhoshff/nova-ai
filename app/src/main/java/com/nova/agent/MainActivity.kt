@@ -59,14 +59,13 @@ class MainActivity : ComponentActivity() {
         tick.intValue++
     }
 
+    // No SMS / phone-call permissions on purpose: Nova opens the dialer / messages app and you press the button.
     private val runtimePerms: Array<String>
         get() = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.CAMERA)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             add(Manifest.permission.READ_CONTACTS)
-            add(Manifest.permission.CALL_PHONE)
-            add(Manifest.permission.SEND_SMS)
         }.toTypedArray()
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -109,7 +108,7 @@ class MainActivity : ComponentActivity() {
 
             OutlinedTextField(
                 value = key, onValueChange = { key = it; Prefs.setApiKey(me, it) },
-                label = { Text("Gemini API key") }, singleLine = true,
+                label = { Text("Gemini API key (stored encrypted)") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
@@ -117,16 +116,24 @@ class MainActivity : ComponentActivity() {
                 label = { Text("Live model") }, singleLine = true, modifier = Modifier.fillMaxWidth()
             )
 
-            Text("Safety", style = MaterialTheme.typography.titleMedium)
-            ToggleRow("Allow phone actions", "Tapping, typing, calls, SMS, opening apps", actions) { actions = it; Prefs.setAllowActions(me, it) }
-            ToggleRow("Ask before risky steps", "Delete, pay, send, sign out need your yes", risky) { risky = it; Prefs.setAskRisky(me, it) }
-            Text("Banking, payment and password apps are always hands-off.", style = MaterialTheme.typography.bodySmall)
+            Text("Security", style = MaterialTheme.typography.titleMedium)
+            ToggleRow("Allow phone actions", "Tapping, typing, opening apps. Off = Nova can only look and talk", actions) { actions = it; Prefs.setAllowActions(me, it) }
+            ToggleRow("Ask before risky steps", "Delete, pay, send, sign out show an Allow/Deny prompt only you can tap", risky) { risky = it; Prefs.setAskRisky(me, it) }
+            Text(
+                "Always on: calls and SMS need your Allow tap and your press on call/send. Banking, payment, password, " +
+                    "settings and installer apps are hands-off. Card numbers, OTPs and PINs are masked before anything is sent. " +
+                    "Mic closes after 2 quiet minutes. Key encrypted on this phone. No backups. HTTPS only.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (!Prefs.secureStorageOk(me)) {
+                Text("Warning: secure key storage is unavailable on this phone; the key is kept in memory only.", style = MaterialTheme.typography.bodySmall)
+            }
 
             Text("Hands-free", style = MaterialTheme.typography.titleMedium)
-            ToggleRow("Wake name", "Say the name to open Nova (restart Nova to apply)", wake) { wake = it; Prefs.setWakeEnabled(me, it) }
+            ToggleRow("Wake name", "Offline. Say the name to open Nova. The mic indicator stays on while this is on. Restart Nova to apply.", wake) { wake = it; Prefs.setWakeEnabled(me, it) }
             OutlinedTextField(
                 value = wakeName, onValueChange = { wakeName = it; Prefs.setWakeName(me, it) },
-                label = { Text("Wake name") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+                label = { Text("Wake name (one English word)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
             )
 
             Text("Second brain", style = MaterialTheme.typography.titleMedium)
@@ -141,10 +148,10 @@ class MainActivity : ComponentActivity() {
             }
 
             Text("Permissions", style = MaterialTheme.typography.titleMedium)
-            PermRow("Mic, camera, notifications, contacts, calls, SMS", "Voice, vision and actions", runtimeOk) {
+            PermRow("Mic, camera, notifications, contacts", "Voice, vision and finding contacts", runtimeOk) {
                 permLauncher.launch(runtimePerms)
             }
-            PermRow("Display over other apps", "Floating orb, bar and pointers", overlayOk) {
+            PermRow("Display over other apps", "Floating orb, bar and prompts", overlayOk) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
             PermRow("Accessibility", "Lets Nova read the screen, tap, swipe and type", a11yOk) {
@@ -155,6 +162,22 @@ class MainActivity : ComponentActivity() {
             }
             PermRow("Unrestricted battery", "Keeps Nova alive in the background", batteryOk) {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }
+
+            if (!a11yOk || !notifOk) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Accessibility or Notification access greyed out?", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Android blocks these for apps installed outside the Play Store. Tap the button, then ⋮ (top right) > " +
+                                "Allow restricted settings, confirm with your PIN, come back and switch the two on.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        }) { Text("Open Nova app info") }
+                    }
+                }
             }
 
             val canStart = key.isNotBlank() && overlayOk && granted(Manifest.permission.RECORD_AUDIO)
@@ -174,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 ) { Text("Stop Nova") }
             }
             Text(
-                "Tap the orb to talk, long-press it to quit. If Accessibility is greyed out: App info > ⋮ > Allow restricted settings.",
+                "Tap the ball to open the bar. Drag the ball or the bar to move it. Long-press the idle ball to quit.",
                 style = MaterialTheme.typography.bodySmall
             )
         }

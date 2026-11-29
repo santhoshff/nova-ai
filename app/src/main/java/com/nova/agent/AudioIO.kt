@@ -27,7 +27,7 @@ class Mic(private val onChunk: (ByteArray) -> Unit) {
         running = true
         r.startRecording()
         Thread {
-            val buf = ByteArray(3200) // 100 ms
+            val buf = ByteArray(1600) // 50 ms: lower latency
             while (running) {
                 val n = r.read(buf, 0, buf.size)
                 if (n > 0 && !muted) onChunk(buf.copyOf(n))

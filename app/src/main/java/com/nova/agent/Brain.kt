@@ -127,6 +127,8 @@ object Brain {
         val c = clean(p) ?: return "invalid path"
         if (c == "_raw" || c.startsWith("_raw/")) return "Blocked: _raw is read-only. Put outputs in _research."
         if (!c.endsWith(".md") && !c.endsWith(".txt")) return "Only .md or .txt notes are allowed."
+        if (text.length > 20_000) return "Note too long (max 20,000 characters)."
+        cache = null
         return if (store(ctx).write(c, text, append)) "saved $c" else "write failed"
     }
 
@@ -152,13 +154,18 @@ object Brain {
     }
 
     /** What Nova is told at the start of every chat. */
+    @Volatile private var cache: Pair<Long, String>? = null
+
     fun context(ctx: Context): String {
+        cache?.let { if (System.currentTimeMillis() - it.first < 30_000) return it.second }
         ensure(ctx)
         val s = store(ctx)
         val sb = StringBuilder()
         s.read("AGENTS.md")?.let { sb.append("[AGENTS.md]\n").append(it.take(2000)).append('\n') }
         s.read("_context/index.md")?.let { sb.append("[_context/index.md]\n").append(it.take(2000)).append('\n') }
         s.read("_context/memory.md")?.let { sb.append("[_context/memory.md, latest]\n").append(it.takeLast(1800)) }
-        return sb.toString().take(6000)
+        val out = sb.toString().take(6000)
+        cache = System.currentTimeMillis() to out
+        return out
     }
 }

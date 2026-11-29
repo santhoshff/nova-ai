@@ -1,70 +1,104 @@
 package com.nova.agent
 
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
+import android.content.res.AssetManager
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import java.io.File
 
 /**
- * Hands-free wake name. Listens with Android's on-device speech recognizer and fires when it hears the name.
- * Must be created/started/stopped on the main thread. Note: some phones play a small beep on each restart.
+ * Hands-free wake name, fully OFFLINE (Vosk). One continuous microphone stream, no restarts, so no beeps/ticks.
+ * Audio never leaves the phone until the wake name is heard and a Gemini session starts.
+ * The small English model is bundled into the APK by the GitHub build (assets/model-en-us).
+ * Create / start / stop on the main thread.
  */
-class WakeListener(private val ctx: Context, name: String, private val onWake: () -> Unit) {
-    private val wake = name.trim().lowercase()
-    private val h = Handler(Looper.getMainLooper())
-    private var rec: SpeechRecognizer? = null
-    private var on = false
+class WakeListener(
+    private val ctx: Context,
+    name: String,
+    private val onWake: () -> Unit,
+    private val onProblem: (String) -> Unit
+) : RecognitionListener {
+
+    companion object {
+        @Volatile private var model: Model? = null
+        private const val VERSION = "1"
+    }
+
+    private val wake = name.lowercase().filter { it.isLetter() }
+    private val main = Handler(Looper.getMainLooper())
+    private var service: SpeechService? = null
+    @Volatile private var on = false
     private var lastFire = 0L
 
     fun start() {
-        if (on || wake.isEmpty() || !SpeechRecognizer.isRecognitionAvailable(ctx)) return
+        if (on || wake.isEmpty()) return
         on = true
-        listen()
+        val m = model
+        if (m != null) { begin(m); return }
+        Thread {
+            try {
+                val dir = File(ctx.filesDir, "wake-model") // private app storage
+                val ok = File(dir, ".ok-$VERSION")
+                if (!ok.exists()) {
+                    dir.deleteRecursively()
+                    copyAssets(ctx.assets, "model-en-us", dir)
+                    ok.writeText("ok")
+                }
+                val mdl = Model(dir.absolutePath)
+                model = mdl
+                main.post { if (on) begin(mdl) }
+            } catch (e: Exception) {
+                main.post { on = false; onProblem("Wake-word model missing or failed to load") }
+            }
+        }.start()
+    }
+
+    private fun begin(m: Model) {
+        try {
+            val rec = Recognizer(m, 16000f, "[\"$wake\", \"hey $wake\", \"[unk]\"]")
+            val s = SpeechService(rec, 16000f)
+            service = s
+            s.startListening(this)
+        } catch (e: Exception) {
+            on = false
+            onProblem("Wake word could not start: ${e.message}")
+        }
     }
 
     fun stop() {
         on = false
-        h.removeCallbacksAndMessages(null)
-        rec?.destroy(); rec = null
+        service?.let { it.stop(); it.shutdown() }
+        service = null
     }
 
-    private fun listen() {
-        if (!on) return
-        rec?.destroy()
-        val r = SpeechRecognizer.createSpeechRecognizer(ctx)
-        rec = r
-        r.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) { check(results); again(300) }
-            override fun onPartialResults(partial: Bundle?) { check(partial) }
-            override fun onError(error: Int) {
-                again(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 2000 else 500)
-            }
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        r.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        )
-    }
+    override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
+    override fun onResult(hypothesis: String?) = check(hypothesis, "text")
+    override fun onFinalResult(hypothesis: String?) {}
+    override fun onError(exception: Exception?) {}
+    override fun onTimeout() {}
 
-    private fun again(ms: Long) { if (on) h.postDelayed({ listen() }, ms) }
-
-    private fun check(b: Bundle?) {
-        val list = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
-        if (list.any { it.lowercase().contains(wake) }) {
+    private fun check(h: String?, key: String) {
+        if (h == null) return
+        val t = try { JSONObject(h).optString(key) } catch (_: Exception) { return }
+        if (t.contains(wake)) {
             val now = System.currentTimeMillis()
-            if (now - lastFire > 3000) { lastFire = now; onWake() }
+            if (now - lastFire > 3000) { lastFire = now; main.post { onWake() } }
+        }
+    }
+
+    private fun copyAssets(am: AssetManager, src: String, dst: File) {
+        val kids = am.list(src) ?: emptyArray()
+        if (kids.isEmpty()) {
+            dst.parentFile?.mkdirs()
+            am.open(src).use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+        } else {
+            dst.mkdirs()
+            for (k in kids) copyAssets(am, "$src/$k", File(dst, k))
         }
     }
 }

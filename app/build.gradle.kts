@@ -12,9 +12,15 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.3.0"
+        // Vosk native libs: phones are arm; drops x86 to keep the APK small
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    buildTypes {
+        // Not debuggable: blocks adb run-as / debugger access to Nova's private data
+        debug { isDebuggable = false }
+        release { isMinifyEnabled = false }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -37,4 +43,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 }

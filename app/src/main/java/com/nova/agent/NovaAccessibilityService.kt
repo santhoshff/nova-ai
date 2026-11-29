@@ -40,7 +40,7 @@ class NovaAccessibilityService : AccessibilityService() {
         var count = 0
         fun walk(n: AccessibilityNodeInfo?) {
             if (n == null || count > 150) return
-            val label = labelOf(n)
+            val label = if (n.isPassword) "[password field hidden]" else Safety.redact(labelOf(n))
             if (label.isNotBlank() || n.isEditable) {
                 val r = Rect(); n.getBoundsInScreen(r)
                 sb.append("- ").append(label.ifBlank { "(input)" })
