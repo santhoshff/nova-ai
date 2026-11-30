@@ -1,7 +1,14 @@
+import java.io.File
+import java.net.URL
+import java.util.zip.ZipInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Offline wake-word model is downloaded at build time into this folder (see fetchWakeModel below)
+val wakeAssetsDir = layout.buildDirectory.dir("wake/assets")
 
 android {
     namespace = "com.nova.agent"
@@ -26,6 +33,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets { getByName("main") { assets.srcDir(wakeAssetsDir) } }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
 }
@@ -47,3 +55,35 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.47")
     implementation("net.java.dev.jna:jna:5.13.0@aar")
 }
+
+// Offline wake-word model (Vosk small English, ~40 MB) is downloaded at build time and bundled into the APK.
+val fetchWakeModel by tasks.registering {
+    val out = wakeAssetsDir
+    outputs.dir(out)
+    onlyIf {
+        !file("src/main/assets/model-en-us/am/final.mdl").exists() &&
+            !out.get().file("model-en-us/am/final.mdl").asFile.exists()
+    }
+    doLast {
+        val dest = out.get().asFile
+        dest.deleteRecursively()
+        File(dest, "model-en-us").mkdirs()
+        val root = File(dest, "model-en-us").canonicalFile
+        URL("https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip").openStream().buffered().use { raw ->
+            ZipInputStream(raw).use { zin ->
+                var e = zin.nextEntry
+                while (e != null) {
+                    val rel = e.name.substringAfter("/", "")
+                    if (rel.isNotEmpty()) {
+                        val f = File(root, rel).canonicalFile
+                        if (!f.path.startsWith(root.path + File.separator)) throw GradleException("Bad zip entry: ${e.name}")
+                        if (e.isDirectory) f.mkdirs() else { f.parentFile.mkdirs(); f.outputStream().use { zin.copyTo(it) } }
+                    }
+                    e = zin.nextEntry
+                }
+            }
+        }
+        if (!File(root, "am/final.mdl").exists()) throw GradleException("Wake-word model download incomplete")
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchWakeModel) }

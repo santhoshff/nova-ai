@@ -55,7 +55,7 @@ class GeminiLive(
 
     private fun setup(): JSONObject {
         val cfg = JSONObject()
-            .put("model", model)
+            .put("model", if (model.startsWith("models/")) model else "models/$model")
             .put("generationConfig", JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()

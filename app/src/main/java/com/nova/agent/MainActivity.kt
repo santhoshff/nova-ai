@@ -68,6 +68,13 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.READ_CONTACTS)
         }.toTypedArray()
 
+    /** Make Nova re-read the wake settings without a restart. */
+    private fun refreshWake() {
+        if (OverlayService.running) {
+            startService(Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_WAKE_REFRESH))
+        }
+    }
+
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,6 +96,7 @@ class MainActivity : ComponentActivity() {
         var model by rememberSaveable { mutableStateOf(Prefs.model(me)) }
         var actions by rememberSaveable { mutableStateOf(Prefs.allowActions(me)) }
         var risky by rememberSaveable { mutableStateOf(Prefs.askRisky(me)) }
+        var fast by rememberSaveable { mutableStateOf(Prefs.fastStart(me)) }
         var wake by rememberSaveable { mutableStateOf(Prefs.wakeEnabled(me)) }
         var wakeName by rememberSaveable { mutableStateOf(Prefs.wakeName(me)) }
 
@@ -116,6 +124,9 @@ class MainActivity : ComponentActivity() {
                 label = { Text("Live model") }, singleLine = true, modifier = Modifier.fillMaxWidth()
             )
 
+            Text("Speed", style = MaterialTheme.typography.titleMedium)
+            ToggleRow("Fast start", "Keeps a secure connection to Gemini ready so answers start instantly. No audio is sent until you talk.", fast) { fast = it; Prefs.setFastStart(me, it) }
+
             Text("Security", style = MaterialTheme.typography.titleMedium)
             ToggleRow("Allow phone actions", "Tapping, typing, opening apps. Off = Nova can only look and talk", actions) { actions = it; Prefs.setAllowActions(me, it) }
             ToggleRow("Ask before risky steps", "Delete, pay, send, sign out show an Allow/Deny prompt only you can tap", risky) { risky = it; Prefs.setAskRisky(me, it) }
@@ -130,11 +141,12 @@ class MainActivity : ComponentActivity() {
             }
 
             Text("Hands-free", style = MaterialTheme.typography.titleMedium)
-            ToggleRow("Wake name", "Offline. Say the name to open Nova. The mic indicator stays on while this is on. Restart Nova to apply.", wake) { wake = it; Prefs.setWakeEnabled(me, it) }
+            ToggleRow("Wake name", "Offline. Say the name to open Nova. The mic indicator stays on while this is on.", wake) { wake = it; Prefs.setWakeEnabled(me, it); refreshWake() }
             OutlinedTextField(
                 value = wakeName, onValueChange = { wakeName = it; Prefs.setWakeName(me, it) },
                 label = { Text("Wake name (one English word)") }, singleLine = true, modifier = Modifier.fillMaxWidth()
             )
+            OutlinedButton(onClick = { refreshWake() }, modifier = Modifier.fillMaxWidth()) { Text("Apply wake name now") }
 
             Text("Second brain", style = MaterialTheme.typography.titleMedium)
             Card(Modifier.fillMaxWidth()) {

@@ -161,10 +161,10 @@ object Brain {
         ensure(ctx)
         val s = store(ctx)
         val sb = StringBuilder()
-        s.read("AGENTS.md")?.let { sb.append("[AGENTS.md]\n").append(it.take(2000)).append('\n') }
-        s.read("_context/index.md")?.let { sb.append("[_context/index.md]\n").append(it.take(2000)).append('\n') }
-        s.read("_context/memory.md")?.let { sb.append("[_context/memory.md, latest]\n").append(it.takeLast(1800)) }
-        val out = sb.toString().take(6000)
+        s.read("AGENTS.md")?.let { sb.append("[AGENTS.md]\n").append(it.take(1200)).append('\n') }
+        s.read("_context/index.md")?.let { sb.append("[_context/index.md]\n").append(it.take(1200)).append('\n') }
+        s.read("_context/memory.md")?.let { sb.append("[_context/memory.md, latest]\n").append(it.takeLast(1200)) }
+        val out = sb.toString().take(4000)
         cache = System.currentTimeMillis() to out
         return out
     }

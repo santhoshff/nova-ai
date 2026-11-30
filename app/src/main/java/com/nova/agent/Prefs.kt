@@ -7,7 +7,7 @@ import androidx.security.crypto.MasterKey
 
 object Prefs {
     // Live API model. Change in the app if Google renames/retires it.
-    const val DEFAULT_MODEL = "models/gemini-2.5-flash-native-audio-preview-09-2025"
+    const val DEFAULT_MODEL = "models/gemini-3.8-live" // current low-latency Live model (GA)
     const val DEFAULT_VOICE = "Puck"
 
     private fun plain(c: Context) = c.getSharedPreferences("nova", Context.MODE_PRIVATE)
@@ -54,8 +54,20 @@ object Prefs {
 
     fun secureStorageOk(c: Context) = sec(c) != null
 
-    fun model(c: Context): String = plain(c).getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+    private val RETIRED_MODELS = setOf(
+        "models/gemini-2.5-flash-native-audio-preview-09-2025", "models/gemini-2.5-flash-native-audio-preview-12-2025",
+        "models/gemini-live-2.5-flash-preview", "models/gemini-2.0-flash-live-001", "models/gemini-3.1-flash-live-preview"
+    )
+
+    fun model(c: Context): String {
+        val m = plain(c).getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+        return if (m in RETIRED_MODELS) DEFAULT_MODEL else m
+    }
     fun setModel(c: Context, v: String) = plain(c).edit().putString("model", v.trim()).apply()
+
+    // Fast start: keep a Gemini connection ready (no audio is sent until you talk)
+    fun fastStart(c: Context) = plain(c).getBoolean("fast", true)
+    fun setFastStart(c: Context, v: Boolean) = plain(c).edit().putBoolean("fast", v).apply()
 
     fun allowActions(c: Context) = plain(c).getBoolean("actions", true)
     fun setAllowActions(c: Context, v: Boolean) = plain(c).edit().putBoolean("actions", v).apply()
