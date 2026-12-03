@@ -1,6 +1,7 @@
 package com.nova.agent
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -8,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +70,30 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.READ_CONTACTS)
         }.toTypedArray()
 
+    /**
+     * Fallback for the "Restricted setting" lock: once YOU have granted WRITE_SECURE_SETTINGS over adb (one time),
+     * Nova can switch on its own Accessibility and Notification access.
+     */
+    private fun enableViaSecureSettings() {
+        try {
+            val a11y = ComponentName(this, NovaAccessibilityService::class.java).flattenToString()
+            addToSetting(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, a11y)
+            Settings.Secure.putString(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+            val nl = ComponentName(this, NovaNotificationListener::class.java).flattenToString()
+            addToSetting("enabled_notification_listeners", nl)
+            Toast.makeText(this, "Switched on. Give it a few seconds, then reopen Nova.", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not switch on: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+        tick.intValue++
+    }
+
+    private fun addToSetting(key: String, value: String) {
+        val cur = Settings.Secure.getString(contentResolver, key) ?: ""
+        if (cur.split(":").contains(value)) return
+        Settings.Secure.putString(contentResolver, key, if (cur.isEmpty()) value else "$cur:$value")
+    }
+
     /** Make Nova re-read the wake settings without a restart. */
     private fun refreshWake() {
         if (OverlayService.running) {
@@ -106,6 +132,7 @@ class MainActivity : ComponentActivity() {
         val notifOk = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
         val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val running = OverlayService.running
+        val secureOk = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -191,6 +218,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+
+            if (!a11yOk || !notifOk) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Still locked? One-time shortcut with a PC", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "1. Phone: Settings > About phone > tap MIUI/OS version 7 times, then Additional settings > Developer options > USB debugging ON.\n" +
+                                "2. Plug into the PC and run:\n" +
+                                "adb shell pm grant com.nova.agent android.permission.WRITE_SECURE_SETTINGS\n" +
+                                "3. Come back here and tap the button below.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = { enableViaSecureSettings() }, enabled = secureOk) {
+                            Text(if (secureOk) "Switch on Accessibility + Notification access" else "Waiting for the adb step")
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { Thread { Speaker.testTone(me) }.start() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Test Nova's voice (plays a beep)") }
 
             val canStart = key.isNotBlank() && overlayOk && granted(Manifest.permission.RECORD_AUDIO)
             if (!running) {

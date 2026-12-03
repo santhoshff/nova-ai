@@ -22,6 +22,7 @@ class AgentSession(
     private val onState: (State, String?) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onSpeak: (Float) -> Unit,
+    private val onCaption: (Boolean, String) -> Unit,
     private val onStandbyDead: () -> Unit
 ) : GeminiLive.Listener {
 
@@ -45,6 +46,8 @@ Memory: use notes_search for questions about the user's notes, projects or past 
     @Volatile private var stopped = false
     @Volatile private var connected = false
     @Volatile private var ready = false
+    @Volatile private var everReady = false
+    @Volatile private var profile = 0 // 0 full, 1 plain, 2 plain without Google Search
     @Volatile private var activated = false
     @Volatile private var lastActive = System.currentTimeMillis()
     private val pending = ArrayDeque<ByteArray>()   // mic audio captured before setup finished
@@ -61,7 +64,7 @@ Memory: use notes_search for questions about the user's notes, projects or past 
         scope.launch {
             val prompt = BASE + "\n\nUser notes context (from their notes folder):\n" + Brain.context(ctx)
             if (stopped) return@launch
-            val g = GeminiLive(key, Prefs.model(ctx), Prefs.DEFAULT_VOICE, ToolRouter.declarations(), prompt, this@AgentSession)
+            val g = GeminiLive(key, Prefs.model(ctx), Prefs.DEFAULT_VOICE, ToolRouter.declarations(profile < 2), prompt, profile, this@AgentSession)
             live = g
             g.connect()
         }
@@ -79,7 +82,7 @@ Memory: use notes_search for questions about the user's notes, projects or past 
         lastActive = System.currentTimeMillis()
         connect()
         try {
-            speaker = Speaker()
+            speaker = Speaker(ctx)
             mic = Mic { chunk -> onMicChunk(chunk) }.also { it.muted = muted; it.start() }
             onState(State.LISTENING, null)
         } catch (e: Exception) {
@@ -121,6 +124,7 @@ Memory: use notes_search for questions about the user's notes, projects or past 
     fun sendFrame(jpeg: ByteArray) { if (activated) live?.sendVideo(jpeg) }
 
     override fun onReady() {
+        everReady = true
         synchronized(pending) {
             while (pending.isNotEmpty()) live?.sendAudio(pending.removeFirst())
             ready = true
@@ -158,8 +162,25 @@ Memory: use notes_search for questions about the user's notes, projects or past 
         }
     }
 
+    override fun onTranscript(fromModel: Boolean, text: String) {
+        if (activated) onCaption(fromModel, text)
+    }
+
+    /** The server refused the setup: step down to a simpler setup and reconnect. */
+    private fun reconnect() {
+        ready = false
+        live?.close(); live = null
+        connected = false
+        connect()
+    }
+
     override fun onClosed(reason: String?) {
         if (stopped) return
+        if (!everReady && profile < 2) {
+            profile++
+            reconnect()
+            return
+        }
         val wasActive = activated
         cleanup()
         if (wasActive) onState(State.ERROR, reason ?: "Disconnected") else onStandbyDead()

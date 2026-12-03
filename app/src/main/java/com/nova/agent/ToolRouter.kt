@@ -30,7 +30,7 @@ object ToolRouter {
         return o
     }
 
-    private val DECLARATIONS: JSONArray by lazy {
+    private val FUNCS: JSONArray by lazy {
         val f = JSONArray()
             .put(fn("open_app", "Open an installed app by name.", Triple("name", "STRING", "App name, e.g. WhatsApp"), required = listOf("name")))
             .put(fn("read_screen", "Read visible text and clickable elements with coordinates (0-1000)."))
@@ -54,12 +54,14 @@ object ToolRouter {
             .put(fn("notes_write", "Write or append a note. Never in _raw. Outputs go in _research.", Triple("path", "STRING", "e.g. _research/summary.md"),
                 Triple("content", "STRING", "Markdown text"), Triple("append", "BOOLEAN", "True to append"), required = listOf("path", "content")))
             .put(fn("remember", "Save a durable fact when the user asks you to remember something.", Triple("fact", "STRING", "One short fact"), required = listOf("fact")))
-        JSONArray()
-            .put(JSONObject().put("functionDeclarations", f))
-            .put(JSONObject().put("googleSearch", JSONObject()))
+        f
     }
 
-    fun declarations(): JSONArray = DECLARATIONS
+    fun declarations(withSearch: Boolean = true): JSONArray {
+        val a = JSONArray().put(JSONObject().put("functionDeclarations", FUNCS))
+        if (withSearch) a.put(JSONObject().put("googleSearch", JSONObject()))
+        return a
+    }
 
     private val UI_TOOLS = setOf("open_app", "tap_text", "tap_xy", "type_text", "scroll", "press_button", "open_url")
     private fun succeeded(r: String) =

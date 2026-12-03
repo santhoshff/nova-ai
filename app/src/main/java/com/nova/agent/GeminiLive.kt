@@ -11,13 +11,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** Minimal client for the Gemini Live API (BidiGenerateContent WebSocket). */
+/**
+ * Minimal client for the Gemini Live API (BidiGenerateContent WebSocket).
+ * profile 0 = full setup (captions + fast end-of-speech), 1 = plain setup, 2 = plain setup without Google Search.
+ * AgentSession steps down a profile if the server rejects the setup, so a connection always gets through.
+ */
 class GeminiLive(
     private val apiKey: String,
     private val model: String,
     private val voice: String,
     private val tools: JSONArray,
     private val systemPrompt: String,
+    private val profile: Int,
     private val l: Listener
 ) {
     interface Listener {
@@ -25,6 +30,7 @@ class GeminiLive(
         fun onAudio(pcm24k: ByteArray)
         fun onInterrupted()
         fun onToolCall(id: String, name: String, args: JSONObject)
+        fun onTranscript(fromModel: Boolean, text: String)
         fun onClosed(reason: String?)
     }
 
@@ -62,11 +68,15 @@ class GeminiLive(
                     .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
             .put("tools", tools)
-            .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", JSONObject()
+        if (profile == 0) {
+            cfg.put("inputAudioTranscription", JSONObject())
+            cfg.put("outputAudioTranscription", JSONObject())
+            cfg.put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", JSONObject()
                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                 .put("prefixPaddingMs", 40)
                 .put("silenceDurationMs", 350)))
+        }
         return JSONObject().put("setup", cfg)
     }
 
@@ -83,6 +93,8 @@ class GeminiLive(
 
         j.optJSONObject("serverContent")?.let { sc ->
             if (sc.optBoolean("interrupted")) l.onInterrupted()
+            sc.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { l.onTranscript(true, it) }
+            sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let { l.onTranscript(false, it) }
             val parts = sc.optJSONObject("modelTurn")?.optJSONArray("parts") ?: return
             for (i in 0 until parts.length()) {
                 val data = parts.getJSONObject(i).optJSONObject("inlineData")?.optString("data").orEmpty()

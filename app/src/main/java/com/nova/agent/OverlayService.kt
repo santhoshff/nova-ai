@@ -340,6 +340,7 @@ class OverlayService : LifecycleService() {
         onState = { st, msg -> onState(st, msg) },
         onLevel = { lv -> main.post { pill.micLevel = lv; ball.level = lv } },
         onSpeak = { lv -> main.post { pill.outLevel = lv; ball.outLevel = lv } },
+        onCaption = { fromModel, t -> main.post { showCaption(fromModel, t) } },
         onStandbyDead = { main.post { standby = null } }
     )
 
@@ -365,6 +366,7 @@ class OverlayService : LifecycleService() {
         stopShare()
         session?.stop(); session = null
         listening = false
+        clearCaption()
         micBtn.alpha = 1f
         pill.micLevel = 0f; pill.outLevel = 0f; ball.level = 0f; ball.outLevel = 0f
         startWake()
@@ -464,6 +466,43 @@ class OverlayService : LifecycleService() {
         return result
     }
 
+    // ---------- live captions: see what Nova heard and said ----------
+    private var captionView: TextView? = null
+    private var captionBuf = StringBuilder()
+    private var captionFromModel: Boolean? = null
+    private val hideCaption = Runnable { clearCaption() }
+
+    private fun showCaption(fromModel: Boolean, text: String) {
+        if (captionFromModel != fromModel) { captionBuf = StringBuilder(); captionFromModel = fromModel }
+        captionBuf.append(text)
+        val tv = captionView ?: TextView(this).apply {
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(d(16), d(10), d(16), d(10))
+            background = GradientDrawable().apply { setColor(0xE6121218.toInt()); cornerRadius = d(18).toFloat() }
+            val p = WindowManager.LayoutParams(
+                resources.displayMetrics.widthPixels - d(40), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = d(190) }
+            wm.addView(this, p)
+        }.also { captionView = it }
+        tv.setTextColor(if (fromModel) 0xFFB8F4FF.toInt() else Color.WHITE)
+        tv.text = (if (fromModel) "" else "You: ") + captionBuf.toString().takeLast(140).trim()
+        main.removeCallbacks(hideCaption)
+        main.postDelayed(hideCaption, 5000)
+    }
+
+    private fun clearCaption() {
+        main.removeCallbacks(hideCaption)
+        captionView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        captionView = null
+        captionBuf = StringBuilder()
+        captionFromModel = null
+    }
+
     // ---------- point / draw on screen ----------
     fun showPointer(nx: Float, ny: Float, label: String, arrow: Boolean) = main.post {
         val m = resources.displayMetrics
@@ -559,6 +598,7 @@ class OverlayService : LifecycleService() {
         clearPointer()
         standby?.stop(); standby = null
         endSession()
+        clearCaption()
         if (root.isAttachedToWindow) wm.removeView(root)
         camExec.shutdown()
         NovaNotificationListener.clear()
