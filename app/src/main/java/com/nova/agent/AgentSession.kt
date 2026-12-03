@@ -99,8 +99,13 @@ Memory: use notes_search for questions about the user's notes, projects or past 
 
     private fun onMicChunk(chunk: ByteArray) {
         synchronized(pending) {
-            if (ready) live?.sendAudio(chunk)
-            else { pending.addLast(chunk); if (pending.size > 80) pending.removeFirst() } // keep the last ~4 s
+            if (ready) {
+                live?.sendAudio(chunk)
+            } else {
+                pending.addLast(chunk)
+                while (pending.size > 80) pending.removeFirst() // keep the last ~4 s
+            }
+            Unit
         }
         var sum = 0.0
         var i = 0
