@@ -242,6 +242,59 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Test Nova's voice (plays a beep)") }
 
+            Text("Instant commands (no AI)", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Turn on Wake name, then say \"Nova\" plus: open WhatsApp, 16 times 5, flashlight on, set a timer for 5 minutes, " +
+                    "set an alarm for 7 30 am, volume up, next song, go back, scroll down, what time is it, battery, call Mom, " +
+                    "circle this, tell me when Mom messages me. Anything else goes to Gemini with the words you already said.",
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Text("Routines Nova learned", style = MaterialTheme.typography.titleMedium)
+            val routines = Routines.list(me)
+            if (routines.isEmpty()) {
+                Text(
+                    "None yet. After Nova finishes a task, say \"remember this as focus mode\". Later just say \"Nova, focus mode\" and it runs with no AI.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            routines.forEach { r ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(r.phrase, style = MaterialTheme.typography.titleSmall)
+                            Text("${r.steps.size} steps", style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(onClick = { Routines.delete(me, r.phrase); tick.intValue++ }) { Text("Delete") }
+                    }
+                }
+            }
+
+            Text("Notification watches", style = MaterialTheme.typography.titleMedium)
+            val watches = Watches.list(me)
+            Text(
+                if (watches.isEmpty()) "None. Say \"Nova, tell me when Mom messages me\"."
+                else watches.joinToString("\n") { "Waiting for: " + (it.who + " " + it.keyword).trim() },
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (watches.isNotEmpty()) {
+                OutlinedButton(onClick = { Watches.clear(me); tick.intValue++ }) { Text("Stop all watches") }
+            }
+
+            Text("Activity log (stays on this phone)", style = MaterialTheme.typography.titleMedium)
+            val log = ActivityLog.recent(me, 12)
+            if (log.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
+            log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            OutlinedButton(onClick = { ActivityLog.clear(me); tick.intValue++ }) { Text("Clear log") }
+
+            Text("What Nova can do instantly", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Say the name, then: \"open WhatsApp\", \"16 times 5\", \"flashlight on\", \"timer 5 minutes\", \"alarm 7 am\", " +
+                    "\"volume up\", \"next song\", \"what time is it\", \"call <contact>\", \"go home\", \"circle this\". " +
+                    "These run on the phone with no AI. Anything else goes to Gemini.",
+                style = MaterialTheme.typography.bodySmall
+            )
+
             val canStart = key.isNotBlank() && overlayOk && granted(Manifest.permission.RECORD_AUDIO)
             if (!running) {
                 Button(
@@ -259,7 +312,7 @@ class MainActivity : ComponentActivity() {
                 ) { Text("Stop Nova") }
             }
             Text(
-                "Tap the ball to open the bar. Drag the ball or the bar to move it. Long-press the idle ball to quit.",
+                "Tap the ball to open the bar. Drag the ball or the bar to move it. Long-press the idle ball to circle something on your screen. Quit from the notification or the Stop button.",
                 style = MaterialTheme.typography.bodySmall
             )
         }

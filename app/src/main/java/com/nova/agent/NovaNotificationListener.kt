@@ -34,6 +34,11 @@ class NovaNotificationListener : NotificationListenerService() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
         } catch (_: Exception) { sbn.packageName }
         add(Safety.redact("$app: $title - $text"))
+        for (w in Watches.matching(this, app, title, text)) {
+            Watches.remove(this, w.id)
+            ActivityLog.add(this, "watch", "matched '${(w.who + " " + w.keyword).trim()}' in $app")
+            Watches.alert(this, "$app: ${Safety.redact(title)}", text)
+        }
     }
 
     override fun onListenerDisconnected() { clear() }

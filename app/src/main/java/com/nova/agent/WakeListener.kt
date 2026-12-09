@@ -15,15 +15,17 @@ import org.vosk.Recognizer
 import java.io.File
 
 /**
- * Hands-free wake name, fully OFFLINE (Vosk). One continuous mic stream (no restarts, so no beeps).
- * Open-vocabulary recognition + fuzzy match, so "Nova", "no va", "novo" all count. Audio gets a 3x boost for far-field
- * speech and is only analysed while there is sound. Nothing leaves the phone until the name is heard.
- * The model is bundled into the APK by the Gradle build (assets/model-en-us). Call start/stop from the main thread.
+ * Hands-free wake name + command listening, fully OFFLINE (Vosk). One continuous mic stream (no restarts, no beeps).
+ * - "Nova" alone            -> onWake()  (open Nova and listen)
+ * - "Nova open WhatsApp"    -> onCommand(text, audio)  (instant commands first; Gemini gets the audio otherwise)
+ * Open-vocabulary recognition + fuzzy matching, 3x boost for far-field speech, only analysed while there is sound.
+ * Nothing leaves the phone until Nova hands your words to Gemini. Call start/stop from the main thread.
  */
 class WakeListener(
     private val ctx: Context,
     name: String,
     private val onWake: () -> Unit,
+    private val onCommand: (String, ByteArray) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onArmed: () -> Unit
 ) {
@@ -75,6 +77,7 @@ class WakeListener(
     private fun run(my: Int) {
         var rec: Recognizer? = null
         var ar: AudioRecord? = null
+        val ring = ArrayDeque<ShortArray>() // last ~4 s of audio, handed to Gemini when the words are not an instant command
         try {
             val m = loadModel() ?: return
             rec = Recognizer(m, 16000f)
@@ -93,6 +96,7 @@ class WakeListener(
             val buf = ShortArray(1600) // 100 ms
             var lastLoud = 0L
             var quiet = false
+            var wakeOnlySince = 0L
             while (alive(my)) {
                 val n = a.read(buf, 0, buf.size)
                 if (n <= 0) continue
@@ -106,16 +110,35 @@ class WakeListener(
                 val now = SystemClock.uptimeMillis()
                 if (level > 0.01) lastLoud = now
                 if (now - lastLoud > 1500) { // silence: skip the recogniser to save battery
-                    if (!quiet) { rec.reset(); quiet = true }
+                    if (!quiet) { rec.reset(); ring.clear(); wakeOnlySince = 0; quiet = true }
                     continue
                 }
                 quiet = false
-                val text = if (rec.acceptWaveForm(buf, n)) JSONObject(rec.result).optString("text")
-                else JSONObject(rec.partialResult).optString("partial")
-                if (text.isNotEmpty() && matches(text) && alive(my)) {
+                ring.addLast(buf.copyOf(n))
+                while (ring.size > 40) ring.removeFirst()
+
+                if (rec.acceptWaveForm(buf, n)) {
+                    val text = JSONObject(rec.result).optString("text")
+                    val after = if (text.isNotEmpty()) afterWake(text) else null
                     val t = System.currentTimeMillis()
-                    if (t - lastFire > 3000) { lastFire = t; main.post { onWake() } }
-                    rec.reset()
+                    if (after != null && alive(my) && t - lastFire > 3000) {
+                        lastFire = t
+                        if (after.isBlank()) main.post { onWake() }
+                        else { val audio = ringBytes(ring); main.post { onCommand(after, audio) } }
+                    }
+                    ring.clear(); wakeOnlySince = 0
+                } else {
+                    val p = JSONObject(rec.partialResult).optString("partial")
+                    val after = if (p.isNotEmpty()) afterWake(p) else null
+                    if (after != null && after.isBlank()) {
+                        // just "Nova": open quickly, without waiting for the end of the phrase
+                        if (wakeOnlySince == 0L) wakeOnlySince = now
+                        else if (now - wakeOnlySince >= 350) {
+                            val t = System.currentTimeMillis()
+                            if (alive(my) && t - lastFire > 3000) { lastFire = t; main.post { onWake() } }
+                            rec.reset(); ring.clear(); wakeOnlySince = 0
+                        }
+                    } else wakeOnlySince = 0
                 }
             }
         } catch (t: Throwable) {
@@ -128,11 +151,25 @@ class WakeListener(
         }
     }
 
-    private fun matches(text: String): Boolean {
-        val t = text.lowercase()
-        if (t.filter { it.isLetter() }.contains(wake)) return true
-        if (wake.length >= 4) for (w in t.split(" ")) if (w.length >= 4 && lev(w, wake) <= 1) return true
-        return false
+    private fun ringBytes(ring: ArrayDeque<ShortArray>): ByteArray {
+        var total = 0
+        for (c in ring) total += c.size
+        val out = ByteArray(total * 2)
+        var k = 0
+        for (c in ring) for (s in c) { out[k++] = (s.toInt() and 0xFF).toByte(); out[k++] = ((s.toInt() shr 8) and 0xFF).toByte() }
+        return out
+    }
+
+    /** Text after the wake name ("nova open whatsapp" -> "open whatsapp"), "" if only the name, null if the name is absent. */
+    private fun afterWake(text: String): String? {
+        val toks = text.lowercase().split(" ").filter { it.isNotEmpty() }
+        var acc = ""
+        for ((i, w) in toks.withIndex()) {
+            acc += w.filter { it.isLetter() }
+            val near = w.length >= 4 && wake.length >= 4 && lev(w, wake) <= 1
+            if (acc.contains(wake) || near) return toks.drop(i + 1).joinToString(" ")
+        }
+        return null
     }
 
     private fun lev(a: String, b: String): Int {

@@ -24,3 +24,15 @@ Voice + vision via the Gemini Live API. Phone control via an AccessibilityServic
 - API key is stored on-device for personal use. For distribution, use a backend + ephemeral tokens.
 - Coordinates between Nova and Gemini are normalized 0-1000.
 - Jarvis is AGPL-3.0; no Jarvis code is copied here, only ideas.
+
+## 0.3 security & behaviour
+- API key: encrypted (AES-256, Android Keystore). No backups. HTTPS only, system CAs only. Not debuggable.
+- Risky taps, calls and SMS: an on-screen Allow/Deny prompt that only your tap can approve (the model cannot approve itself).
+- No SEND_SMS / CALL_PHONE / QUERY_ALL_PACKAGES permissions: calls and SMS open the dialer / messages app.
+- Hands-off apps: banking, payments, passwords, Settings, package installers. Password fields are never read or typed into.
+- Card numbers, OTPs and PINs are masked in screen text and notifications before they go to Gemini.
+- Untrusted-content rule in the prompt (screen / notification text is data, not commands); mic closes after 2 quiet minutes.
+- Wake name: offline Vosk keyword spotting (no beeps, audio stays on the phone until the name is heard).
+  The build downloads vosk-model-small-en-us-0.15 into the APK (see .github/workflows/build.yml).
+- Faster: shorter prompt, notes cache, 50 ms mic chunks, quicker end-of-speech detection, new screen returned with each action.
+- Orb: drag it anywhere (snaps to the edge); tap for the bar; drag the bar and it turns into a ball.

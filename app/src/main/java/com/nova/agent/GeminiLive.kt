@@ -117,6 +117,10 @@ class GeminiLive(
         if (ready) send(JSONObject().put("realtimeInput", JSONObject().put("video", media(jpeg, "image/jpeg"))))
     }
 
+    fun sendText(t: String) {
+        if (ready) send(JSONObject().put("realtimeInput", JSONObject().put("text", t)))
+    }
+
     fun sendToolResponse(id: String, name: String, result: String) {
         val r = JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result))
         send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(r))))

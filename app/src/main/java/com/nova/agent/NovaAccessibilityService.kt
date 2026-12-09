@@ -3,10 +3,12 @@ package com.nova.agent
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -24,6 +26,20 @@ class NovaAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
+
+    /** Takes a screenshot (Android 11+) without any extra prompt. Secure screens come back empty or fail. */
+    fun screenshot(cb: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) { cb(null); return }
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
+                result.hardwareBuffer.close()
+                cb(bmp)
+            }
+            override fun onFailure(errorCode: Int) { cb(null) }
+        })
+    }
 
     fun currentPackage(): String? = rootInActiveWindow?.packageName?.toString()
 

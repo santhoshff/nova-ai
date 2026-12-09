@@ -54,6 +54,12 @@ object ToolRouter {
             .put(fn("notes_write", "Write or append a note. Never in _raw. Outputs go in _research.", Triple("path", "STRING", "e.g. _research/summary.md"),
                 Triple("content", "STRING", "Markdown text"), Triple("append", "BOOLEAN", "True to append"), required = listOf("path", "content")))
             .put(fn("remember", "Save a durable fact when the user asks you to remember something.", Triple("fact", "STRING", "One short fact"), required = listOf("fact")))
+            .put(fn("save_routine", "Save the screen steps you just performed as a routine the user can run later by voice with no AI. Call right after finishing the steps, when the user says remember/learn this as <name>.", Triple("phrase", "STRING", "Short name, e.g. focus mode"), required = listOf("phrase")))
+            .put(fn("run_routine", "Run a saved routine.", Triple("phrase", "STRING", "Routine name"), required = listOf("phrase")))
+            .put(fn("list_routines", "List saved routines."))
+            .put(fn("delete_routine", "Delete a saved routine.", Triple("phrase", "STRING", "Routine name"), required = listOf("phrase")))
+            .put(fn("watch_notifications", "Alert the user (heads-up notification and a spoken line) the next time a notification arrives from this sender or app, or containing this word.", Triple("who", "STRING", "Sender or app name, may be empty"), Triple("keyword", "STRING", "Word to look for, may be empty")))
+            .put(fn("stop_watching", "Cancel all notification watches."))
         f
     }
 
@@ -67,11 +73,29 @@ object ToolRouter {
     private fun succeeded(r: String) =
         r == "tapped" || r == "typed" || r == "scrolled" || r == "pressed" || r.startsWith("opened")
 
+    /** First line of a tool result is its status; later lines are the attached screen. */
+    fun isSuccess(r: String): Boolean = succeeded(r.lineSequence().first())
+
+    /** What goes in the activity log: tool and a short label, never typed text, messages or screen contents. */
+    private fun summarize(name: String, a: JSONObject): String = when (name) {
+        "open_app" -> "open_app ${a.optString("name")}"
+        "tap_text" -> "tap_text ${a.optString("text").take(40)}"
+        "type_text" -> "type_text (${a.optString("text").length} characters)"
+        "send_sms" -> "send_sms to ${a.optString("who")}"
+        "call_contact" -> "call_contact ${a.optString("who")}"
+        "open_url" -> "open_url ${a.optString("url").take(60)}"
+        "notes_write", "remember" -> name
+        else -> name
+    }
+
     /** After a screen action, wait a moment and attach the new screen so the model needs no extra read_screen call. */
     suspend fun execute(ctx: Context, name: String, a: JSONObject): String = withContext(Dispatchers.Default) {
         try {
             val r = run(ctx, name, a)
-            if (name in UI_TOOLS && succeeded(r)) {
+            val ok = succeeded(r)
+            ActivityLog.add(ctx, "gemini", summarize(name, a) + " -> " + r.lineSequence().first().take(60))
+            if (ok) Routines.record(name, a)
+            if (name in UI_TOOLS && ok) {
                 delay(450)
                 val s = NovaAccessibilityService.instance
                 if (s != null && !Safety.handsOff(s.currentPackage())) r + "\nScreen now:\n" + s.readScreen().take(1500) else r
@@ -97,6 +121,16 @@ object ToolRouter {
             "notes_read" -> return Brain.read(ctx, a.getString("path"))
             "notes_write" -> return Brain.write(ctx, a.getString("path"), a.getString("content"), a.optBoolean("append", false))
             "remember" -> return Brain.remember(ctx, a.getString("fact"))
+            "save_routine" -> return Routines.save(ctx, a.getString("phrase"), Routines.lastSteps())
+            "list_routines" -> return Routines.list(ctx).joinToString("\n") { "${it.phrase} (${it.steps.size} steps)" }.ifEmpty { "No routines yet." }
+            "delete_routine" -> return if (Routines.delete(ctx, a.getString("phrase"))) "deleted" else "no such routine"
+            "run_routine" -> {
+                val r = Routines.find(ctx, a.getString("phrase")) ?: return "no such routine"
+                if (!Prefs.allowActions(ctx)) return OFF
+                return Routines.run(ctx, r)
+            }
+            "watch_notifications" -> return Watches.add(ctx, a.optString("who"), a.optString("keyword"))
+            "stop_watching" -> { Watches.clear(ctx); return "ok, no more watches" }
             "read_notifications" -> return NovaNotificationListener.snapshot()
             "point_at" -> {
                 val o = OverlayService.instance ?: return "overlay is not running"
@@ -156,16 +190,36 @@ object ToolRouter {
         }
     }
 
-    private fun openApp(ctx: Context, query: String): String {
+    private fun lev(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /** Finds an installed app by (spoken) name: exact, contains, or close spelling like "whats app". */
+    fun findApp(ctx: Context, spoken: String): Pair<Intent, String>? {
         val pm = ctx.packageManager
         val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        val q = query.lowercase()
-        val match = apps.firstOrNull { it.loadLabel(pm).toString().lowercase() == q }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().lowercase().contains(q) }
-            ?: return "app not found"
-        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return "cannot launch"
-        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "opened ${match.loadLabel(pm)}"
+        val q = spoken.lowercase().filter { it.isLetterOrDigit() }
+        if (q.isEmpty()) return null
+        fun key(r: android.content.pm.ResolveInfo) = r.loadLabel(pm).toString().lowercase().filter { it.isLetterOrDigit() }
+        val match = apps.firstOrNull { key(it) == q }
+            ?: apps.firstOrNull { q.length >= 3 && key(it).contains(q) }
+            ?: apps.firstOrNull { q.length >= 5 && lev(key(it), q) <= 2 }
+            ?: return null
+        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return null
+        return Pair(intent, match.loadLabel(pm).toString())
+    }
+
+    private fun openApp(ctx: Context, query: String): String {
+        val found = findApp(ctx, query) ?: return "app not found"
+        ctx.startActivity(found.first.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "opened ${found.second}"
     }
 
     private fun openUrl(ctx: Context, url: String): String {
@@ -176,7 +230,7 @@ object ToolRouter {
         return "opened link"
     }
 
-    private fun resolveNumber(ctx: Context, who: String): String? {
+    fun resolveNumber(ctx: Context, who: String): String? {
         if (who.count { it.isDigit() } >= 5) return who.filter { it.isDigit() || it == '+' }
         if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
         ctx.contentResolver.query(

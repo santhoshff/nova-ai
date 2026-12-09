@@ -9,9 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.PointF
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -40,6 +42,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.min
@@ -74,12 +81,16 @@ class OverlayService : LifecycleService() {
     private lateinit var pill: WaveView
     private lateinit var camBtn: ImageView
     private lateinit var shareBtn: ImageView
+    private lateinit var circleBtn: ImageView
     private lateinit var micBtn: ImageView
     private var expanded = false
     private var ballX = 0
     private var ballY = 0
 
     private var session: AgentSession? = null
+    private var circleView: CircleView? = null
+    private var pendingPre: ByteArray? = null
+    private val cmdScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var standby: AgentSession? = null
     private var wake: WakeListener? = null
     private var wakeArmed = false
@@ -162,9 +173,9 @@ class OverlayService : LifecycleService() {
     private fun btn(icon: Int, onClick: () -> Unit) = ImageView(this).apply {
         setImageResource(icon)
         setColorFilter(Color.WHITE)
-        setPadding(d(12), d(12), d(12), d(12))
+        setPadding(d(11), d(11), d(11), d(11))
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF1A1A22.toInt()) }
-        layoutParams = LinearLayout.LayoutParams(d(48), d(48)).apply { setMargins(d(5), 0, d(5), 0) }
+        layoutParams = LinearLayout.LayoutParams(d(44), d(44)).apply { setMargins(d(3), 0, d(3), 0) }
         setOnClickListener { onClick() }
         setOnTouchListener { v, e ->
             when (e.action) {
@@ -185,6 +196,7 @@ class OverlayService : LifecycleService() {
         ball = OrbView(this).apply { layoutParams = FrameLayout.LayoutParams(d(56), d(56)) }
         camBtn = btn(android.R.drawable.ic_menu_camera) { toggleCamera() }
         shareBtn = btn(android.R.drawable.ic_menu_upload) { toggleShare() }
+        circleBtn = btn(android.R.drawable.ic_menu_search) { startCircleMode() }
         micBtn = btn(android.R.drawable.ic_btn_speak_now) {
             val s = session ?: return@btn
             s.muted = !s.muted
@@ -195,7 +207,7 @@ class OverlayService : LifecycleService() {
             endSession(); collapseToBall()
         }
         pill = WaveView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, d(48), 1f).apply { setMargins(d(5), 0, d(5), 0) }
+            layoutParams = LinearLayout.LayoutParams(0, d(44), 1f).apply { setMargins(d(3), 0, d(3), 0) }
         }
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -204,7 +216,7 @@ class OverlayService : LifecycleService() {
             background = GradientDrawable().apply { setColor(0xE6121218.toInt()); cornerRadius = d(40).toFloat() }
             layoutParams = FrameLayout.LayoutParams(m.widthPixels - d(24), FrameLayout.LayoutParams.WRAP_CONTENT)
             visibility = View.GONE
-            addView(camBtn); addView(shareBtn); addView(pill); addView(micBtn); addView(closeBtn)
+            addView(camBtn); addView(shareBtn); addView(circleBtn); addView(pill); addView(micBtn); addView(closeBtn)
         }
         root = FrameLayout(this).apply {
             addView(ball); addView(panel)
@@ -238,7 +250,7 @@ class OverlayService : LifecycleService() {
                     if (!expanded) ball.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(220).setInterpolator(OvershootInterpolator(3f)).start()
                     if (moved) snapToEdge()
                     else if (!expanded) {
-                        if (SystemClock.uptimeMillis() - downAt > 700 && session == null) stopSelf() else expand()
+                        if (SystemClock.uptimeMillis() - downAt > 700 && session == null) startCircleMode() else expand()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -285,7 +297,7 @@ class OverlayService : LifecycleService() {
         panel.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(280)
             .setInterpolator(OvershootInterpolator(1f)).start()
         var i = 0
-        for (v in listOf<View>(camBtn, shareBtn, micBtn)) { popIn(v, 70L + 50L * i++) }
+        for (v in listOf<View>(camBtn, shareBtn, circleBtn, micBtn)) { popIn(v, 70L + 50L * i++) }
         popIn(findCloseButton(), 70L + 50L * i)
         pill.alpha = 0f
         pill.animate().alpha(1f).setStartDelay(60).setDuration(260).start()
@@ -358,7 +370,9 @@ class OverlayService : LifecycleService() {
         session = s
         listening = false
         look()
-        s.activate()
+        val pre = pendingPre
+        pendingPre = null
+        s.activate(pre)
     }
 
     private fun endSession() {
@@ -404,6 +418,7 @@ class OverlayService : LifecycleService() {
         wake = WakeListener(
             this, name,
             onWake = { chime(); expand() },
+            onCommand = { text, audio -> handleCommand(text, audio) },
             onStatus = { msg -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); wakeArmed = false; look() },
             onArmed = {
                 wakeArmed = true
@@ -414,6 +429,82 @@ class OverlayService : LifecycleService() {
                 }
             }
         ).also { it.start() }
+    }
+
+    // ---------- instant commands (no AI) ----------
+    private fun toast(msg: String) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+
+    /** You said "Nova <words>". Runs on the phone if it is an instant command; otherwise Gemini gets the audio. */
+    private fun handleCommand(text: String, audio: ByteArray) {
+        val cmd = InstantCommands.match(this, text)
+        if (cmd == null) {
+            pendingPre = audio
+            expand()
+            return
+        }
+        ActivityLog.add(this, "instant", cmd.label)
+        chime()
+        showCaption(false, text)
+        cmdScope.launch {
+            val say = try { cmd.run() } catch (e: Exception) { "That didn't work." }
+            if (say.isNotBlank()) {
+                main.post { showCaption(true, say) }
+                Say.speak(this@OverlayService, say)
+            }
+        }
+    }
+
+    // ---------- circle it, ask about it ----------
+    fun startCircleMode() {
+        main.post {
+            val svc = NovaAccessibilityService.instance
+            if (svc == null) { toast("Turn on Nova's Accessibility first."); return@post }
+            if (Safety.handsOff(svc.currentPackage())) { toast("Nova doesn't look at banking, payment or password apps."); return@post }
+            if (circleView != null) return@post
+            root.visibility = View.INVISIBLE
+            val v = CircleView(this) { rect -> main.post { finishCircle(rect) } }
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+            wm.addView(v, p)
+            circleView = v
+        }
+    }
+
+    private fun finishCircle(rect: RectF?) {
+        circleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        circleView = null
+        if (rect == null) { root.visibility = View.VISIBLE; return }
+        // let our own layers disappear before the screenshot
+        main.postDelayed({
+            val svc = NovaAccessibilityService.instance
+            if (svc == null) { root.visibility = View.VISIBLE; return@postDelayed }
+            svc.screenshot { bmp ->
+                main.post {
+                    root.visibility = View.VISIBLE
+                    if (bmp == null) { toast("Couldn't capture the screen (secure screen?)."); return@post }
+                    val padX = rect.width() * 0.08f + d(12)
+                    val padY = rect.height() * 0.08f + d(12)
+                    val l = (rect.left - padX).toInt().coerceIn(0, bmp.width - 2)
+                    val t = (rect.top - padY).toInt().coerceIn(0, bmp.height - 2)
+                    val r = (rect.right + padX).toInt().coerceIn(l + 1, bmp.width)
+                    val b = (rect.bottom + padY).toInt().coerceIn(t + 1, bmp.height)
+                    val crop = Bitmap.createBitmap(bmp, l, t, r - l, b - t)
+                    ActivityLog.add(this, "circle", "circled part of the screen")
+                    sendCircle(Frames.toJpeg(crop, 0))
+                }
+            }
+        }, 160)
+    }
+
+    private fun sendCircle(jpeg: ByteArray) {
+        val note = "The user just circled this part of their screen (the image above). Answer what they ask about it. If they say nothing, say briefly what it is."
+        if (session == null) expand() // opens the bar and starts Gemini (uses the warm standby if there is one)
+        session?.sendStill(jpeg, note)
     }
 
     // ---------- Allow / Deny prompt: only the user's tap can approve risky actions ----------
@@ -599,6 +690,8 @@ class OverlayService : LifecycleService() {
         standby?.stop(); standby = null
         endSession()
         clearCaption()
+        circleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        cmdScope.cancel()
         if (root.isAttachedToWindow) wm.removeView(root)
         camExec.shutdown()
         NovaNotificationListener.clear()
